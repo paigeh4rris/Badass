@@ -1,0 +1,169 @@
+- Dockerfile: fichier texte qui décrit les étapes de construction d’une image
+- image: résultat de docker build; un système de fichiers figé, en lecture seule, qui sert de modèle.
+- conteneur: instance d’une image (docker run); un ensemble de processus isolés du reste du système, avec sa propre couche de fichiers modifiable. 
+--> En GNS3, chaque nœud est un conteneur distinct.
+
+
+- GNS3: simulateur de réseau, il sert à étudier différentes architectures réseau comme si nous les faisions en vrai.
+
+- GNS3 et Docker:
+quand on demarre un noeud dans GNS3, le serveur demande a Docker de creer et lancer un conteneur a partir de l'image choisie. Nom du hostname du conteneur = nom du noeud; cree les interfaces eth0,eth1 etc, les relie selon les liens dessines, et ouvre une console telnet reliee au shell du conteneur
+
+- busybox:
+binaire unique qui fournit plusieurs centaines de commandes Unix de base (sh, ls, ps, ip, ping, ifconfig…). Chaque commande est un lien symbolique vers ce binaire (/bin/ls -> /bin/busybox). Alpine utilise busybox comme base de ses outils système. Une image Alpine satisfait donc l’exigence sans rien installer de plus.
+--> interet: legerete (quelques mégaoctets de RAM), au lieu de déployer des distributions complètes (Ubuntu, Debian) ou des VMs trop lourdes et lentes pour faire tourner toute la topologie dans GNS3
+
+- **FRR (FRRouting)**: suite logicielle de routage open source, issue de Quagga, qui **permet à une machine Linux de fonctionner comme un routeur**. Elle est organisée en démons, des programmes en arrière-plan, avec un démon par protocole. FRR ajoute les démons (**bgpd, ospfd, zebra**, etc.) qui **permettent aux routeurs de discuter entre eux, de découvrir les chemins automatiquement et de s'adapter en cas de panne.**
+
+- **bgpd, ospfd et isisd** : programmes en arrière-plan (démons) de FRRouting qui permettent au routeur d'apprendre et de partager automatiquement les chemins réseau selon trois protocoles différents.
+    • **ospfd (OSPF)**: Calcule automatiquement le chemin le plus rapide pour faire circuler les données à l'intérieur d'un même réseau privé ou d'une même organisation.
+    • **isisd (IS-IS)**: Remplit le même rôle qu'OSPF à l'intérieur d'un même réseau, mais il est conçu pour supporter les architectures très vastes des opérateurs télécoms.
+    • **bgpd (BGP)**: Gère l'échange des chemins entre plusieurs réseaux indépendants (comme deux opérateurs différents sur Internet) en appliquant les règles choisies par l'administrateur.
+
+- **zebra**: zebra est le démon central. Il gère les interfaces et leurs adresses, reçoit les routes calculées par les autres démons, choisit la meilleure quand plusieurs démons proposent une route vers la même destination, et l’installe dans la table de routage du noyau Linux. Les démons de protocole ne modifient jamais le noyau directement: ils passent tous par zebra.
+
+- En complément, watchfrr surveille les démons et les relance s’ils s’arrêtent, et vtysh est le shell qui permet de configurer tous les démons depuis une seule interface.
+
+
+- `docker build --no-cache -t host_yzhuang -f Dockerfile.host .`
+--no-cache: Rebuild without using the cache.
+-t host_yzhuang: Name the image host_yzhuang.
+-f Dockerfile.host: Specify the Dockerfile to use.
+.: Use the current directory as the build context.
+
+- afficher le nom des interfaces dans GNS3:
+View --> Show interface labels
+
+-VTEP: composant materiel ou logiciel qui gere l'encapsulation et la desencapsulation du trafic vxlan
+
+- VXLAN: si on veut que deux serveurs éloignés géographiquement ou connectés à des Leaf différents puissent appartenir virutellement au meme sous-réseau Ethernet (même VLAN / même sous-réseau IP), alors que le réseau physique entre eux est routé en IP
+--> VXLAN sert donc à étendre virtuellement un réseau de niveau 2 (Ethernet) au-dessus d'un réseau de niveau 3 (IP)
+
+P3:
+    Le contexte: un data center
+
+    Le schéma représente un petit data center. Dans un data center, on utilise couramment une architecture appelée **leaf-spine** (feuilles et tronc):
+
+    les leaves sont les équipements où se branchent les serveurs ;
+    les spines sont des équipements centraux qui relient tous les leaves entre eux ;
+    chaque leaf est relié à chaque spine, et aucun leaf n’est relié directement à un autre leaf.
+
+    Ici, _wil-1 occupe la position de spine (il relie les trois leaves), en plus de son rôle de RR.
+
+
+    Verifier et si besoin changer le nombres d'adaptateurs des templates host et routeur (Edit --> Preferences --> Docker containers --> Edit)
+
+    Mettre les noeuds et les liens, afficher les noms des interfaces avec View --> Show interface labels
+
+    Lancer les noeuds
+
+    verifier que tout est ok dans les noeuds avec `hostname` et `ip link` et `ip addr` : lo/eth0/eth1/eth2 pour les routeurs, lo/eth0/eth1 pour les hotes. Pas d'adresse ipv4 sur les interfaces.
+
+VTEP: 
+    Les VTEP sont routeur-2, routeur-3 et routeur-4, les trois leaves.
+    Un VTEP prend les trames Ethernet de ses hôtes locaux et les encapsule dans un paquet UDP/IP (port 4789) avec un en-tête VXLAN contenant le VNI (VXLAN Network Identifier). Il envoie ce paquet à l’adresse IP d’un autre VTEP. À la réception, il désencapsule le paquet et remet la trame d’origine à l’hôte destinataire.
+    Un VTEP sert à faire entrer le trafic des hôtes dans le réseau virtuel (en l’encapsulant) et à l’en faire sortir (en le désencapsulant). Il faut donc un VTEP là où des hôtes sont raccordés, c’est-à-dire sur les leaves.
+
+    Le RR n’a aucun hôte : il n’a aucune trame d’hôte à encapsuler. Quand un paquet VXLAN passe de routeur-2 à routeur-4, le RR le reçoit comme un paquet IP ordinaire, avec pour destination l’adresse de routeur-4. Il le transmet sans lire ni modifier ce qu’il contient. Il n’a donc besoin ni d’interface VXLAN, ni de bridge.
+
+    Configurer les adresses:
+    ici on utilisera vtysh au lieu de ip addr add, shell de config de FRR (ospf et bgp se configurent obligatoirement dans vtysh)
+
+    1. RR
+    Ouvrir la console auxiliaire
+    ```
+    / # vtysh
+
+    routeur_yzhuang-1# configure terminal
+    routeur_yzhuang-1(config)# interface eth0
+    routeur_yzhuang-1(config-if)# ip address 10.1.1.1/30
+    routeur_yzhuang-1(config-if)# exit
+
+    ```
+    et on fait pareil pour chaque interface de RR:
+    eth1 --> 10.1.1.5/30
+    eth2 --> 10.1.1.9/30
+    lo   --> 1.1.1.1/32
+
+    puis
+    ```
+    routeur_yzhuang-1(config)# end
+    routeur_yzhuang-1# write memory
+
+    Building Configuration...
+    Configuration saved to /etc/frr/zebra.conf
+    Configuration saved to /etc/frr/ospfd.conf
+    Configuration saved to /etc/frr/bgpd.conf
+    Configuration saved to /etc/frr/isisd.conf
+    Configuration saved to /etc/frr/staticd.conf
+    routeur_yzhuang-1# 
+```
+    write memory enregistre la configuration dans `/`etc/frr/frr.conf`
+
+    2. Les trois leaves
+
+    pareil pour chaque interface reliee au RR (/!\ pas les interfaces reliees aux hotes):
+    routeur_2: eth0 --> 10.1.1.2/30  lo --> 1.1.1.2/32
+    routeur_3: eth1 --> 10.1.1.6/30 lo --> 1.1.1.3/32
+    routeur_4: eth2 --> 10.1.1.10/30    lo --> 1.1.1.4/32
+    exit + end + write memory pour chacun
+
+    verifier que FRR a bien save la config:
+    `show running-config` sur chaque routeur 
+    verifier que les interfaces sont bien actives et adressees:
+    `show interface brief`
+    verifier que zebra a bien applique les adresses aux noyaux:
+    (quitter vtysh avec exit)
+    `ip addr`
+    on doit voir les adresses inet 10.1.1.x/3- et 1.1.1.x/32, alors qu'on ne les a jamais tapees avec ip addr add. C’est donc la preuve que zebra les a transmises au noyau
+
+
+
+P2:
+/sbin/ip link del vxlan10
+/sbin/ip link add vxlan10 type vxlan id 10 local 10.1.1.1 remote 10.1.1.2 dev eth0 dstport 4789
+/sbin/ip link set vxlan10 up
+/sbin/ip link set vxlan10 master br0
+/sbin/ip -d link show vxlan10
+
+ip link add vxlan10 type vxlan id 10 dev eth0 local 10.1.1.1 remote 10.1.1.2 dstport 4789;
+
+
+
+P3: 
+BGP (Border Gateway Protocol): protocole qui permet à différents réseaux (appelés Autonomous Systems ou AS) d'échanger des informations de routage pour savoir comment s'atteindre mutuellement. Contrairement à OSPF, BGP n'envoie pas de Hello pour trouver ses voisins. On configure explicitement avec qui parler.
+
+iBGP (Internal BGP) : variante de BGP utilisée entre routeurs appartenant au même AS (contrairement à eBGP, utilisé entre AS différents). Il sert principalement à propager les routes externes à l'intérieur d'un même réseau, par exemple entre deux routeurs d'un même datacenter
+
+BGP EVPN (Ethernet VPN): permet à BGP de distribuer des informations concernant les adresses MAC et les équipements connectés aux réseaux Ethernet.
+EVPN définit plusieurs types de routes. Le sujet en montre deux:
+- Type 2 (MAC/IP): « la MAC 62:b7:1f:a6:5a:34 est derrière le VTEP 1.1.1.2, dans le VNI 10 ».
+Elle est envoyée dès que le leaf voit passer une trame de cet hôte sur br0. Pas besoin que l'hôte ait une adresse IP.
+Les autres leaves savent ainsi directement vers quel VTEP envoyer les trames destinées à cette MAC. C'est ce qui remplace le flood and learn de la P2.
+- Type 3 (Inclusive Multicast): « je suis le VTEP 1.1.1.2 et je participe au VNI 10 ».
+Elle est envoyée dès le démarrage, même sans hôte.
+Chaque leaf construit ainsi la liste des autres VTEP du VNI 10. Quand un hôte envoie un broadcast (une requête ARP, par exemple), le leaf en envoie une copie à chacun de ces VTEP, en unicast. C'est ce qui remplace le group multicast de la P2.
+
+
+RR (Route Reflector): routeur qui facilite la distribution des routes BGP entre plusieurs routeurs iBGP. Il redistribue les informations BGP EVPN entre les VTEP. Sans lui, les routeurs iBGP devraient tous etablir des sessions entre eux (topologie full-mesh); avec lui, chaque leaf n'a besoin que d'une seule session, avec le RR. Quand routeur-2 annonce une MAC au RR, le RR la retransmet à routeur-3 et routeur-4.
+Le sujet demande des relations dynamiques. Le RR n'a donc pas la liste de ses voisins: il accepte toute session venant d'une adresse comprise dans une plage donnée (1.1.1.0/24)
+
+OSPF (Open Shortest Path First): protocole de routage dynamique interne (IGP) qui permet aux routeurs d'apprendre automatiquement les chemins vers les differents reseaux d'une infrastructure. fIl ournit les routes IP permettant de joindre les VTEP. Utilise un algo appele Dijkstra. Concretement, avec OSPF:
+    1. Hello : les routeurs se découvrent et deviennent voisins.
+    2. LSA : chaque routeur décrit ses liens à tous les autres.
+    3. LSDB : tous les routeurs ont maintenant la même carte du réseau.
+    4. Dijkstra : chacun calcule les plus courts chemins, et les routes sont installées.
+Pour choisir la meilleure route, OSPF utilise une métrique appelée `cost`, généralement basée sur la bande passante des interfaces, et choisir le chemin avec le moindre cout.
+
+
+Exemple concret: si host1 veut communiquer avec host3
+
+Host 1 veut envoyer des données à Host 3. Il construit une trame Ethernet: « Je suis Host 1, ma MAC est X, et je veux envoyer cette trame à la MAC Y (Host 3). »
+Problème: Host 1 et Host 3 sont sur deux réseaux physiques différents. Ils ne peuvent donc pas simplement échanger leurs trames Ethernet directement.
+Solution: On utilise VXLAN pour transporter la trame Ethernet de Host 1 jusqu'au réseau où se trouve Host 3, en passant par le réseau IP.
+
+1. wil-2 regarde la MAC de destination Y.
+2. Grâce aux informations EVPN, il sait que Y est derrière wil-4.
+3. Il encapsule la trame dans VXLAN, avec l'IP de wil-4 comme destination extérieure.
+4. OSPF permet d'acheminer le paquet IP jusqu'à wil-4.
+5. wil-4 désencapsule et transmet la trame à Host 3.
