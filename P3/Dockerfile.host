@@ -1,0 +1,3 @@
+FROM alpine:latest
+RUN apk add --no-cache busybox iproute2 iputils tcpdump bash util-linux
+CMD ["/bin/sh", "-c", "script -qfc 'while true; do TERM=vt100 busybox sh; done' & exec /bin/sh"]

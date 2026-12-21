@@ -1,0 +1,6 @@
+# a coller dans la console de l'hôte _yzhuang-1
+
+# _yzhuang-1_host: hôte derrière _yzhuang-2, branché sur eth1
+# Overlay 20.1.1.0/24: les 3 hôtes sont dans le même réseau L2 (VNI 10),
+# donc pas de passerelle. Les leaves transportent leurs trames via VXLAN.
+ip addr add 20.1.1.1/24 dev eth1

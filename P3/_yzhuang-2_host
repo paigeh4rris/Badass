@@ -1,0 +1,5 @@
+# a coller dans la console de l'hôte _yzhuang-2
+
+# _yzhuang-2_host: hôte derrière _yzhuang-3, branché sur eth0
+# Overlay 20.1.1.0/24, même réseau L2 que les autres hôtes (VNI 10)
+ip addr add 20.1.1.2/24 dev eth0

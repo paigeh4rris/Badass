@@ -1,0 +1,59 @@
+# _yzhuang-1: Route Reflector (RR)
+# --> composant utilisé par certains protocoles de routage comme BGP.
+# Il sert a retransmettre les routes apprises en iBGP à d'autres pairs
+# iBGP (ses clients). évite d'avoir à créer un maillage complet (full mesh)
+# entre tous les routeurs d'un même système autonome (AS), ce qui devient
+# lourd quand le réseau grandit. Les clients n'ont besoin d'une session
+# iBGP qu'avec le RR.
+# Relie les 3 leaves. Pas d'hôte, pas de VXLAN (pas un VTEP).
+
+# a coller dans la console auxiliaire du routeur RR:
+
+vtysh << 'EOF'
+configure terminal
+! ===== Section 1 : adresses =====
+! Un sous-réseau /30 par lien vers un leaf ( /30 = 4 adresses, 2 utilisables (une par extrémité du lien), 1 pour le réseau, 1 pour le broadcast)
+interface eth0
+ ip address 10.1.1.1/30
+exit
+interface eth1
+ ip address 10.1.1.5/30
+exit
+interface eth2
+ ip address 10.1.1.9/30
+exit
+! Loopback: interface virtuelle toujours active, identifiant stable du routeur
+interface lo
+ ip address 1.1.1.1/32
+exit
+! ===== Section 2 : OSPF (underlay) =====
+! Objectif: que tous les routeurs connaissent les loopbacks de tous les autres
+router ospf
+! set l'identifiant du routeur (router-id) à l'adresse de sa loopback
+! active OSPF sur les interfaces connectées aux autres routeurs, ainsi que sur la loopback
+ ospf router-id 1.1.1.1
+ network 10.1.1.0/30 area 0
+ network 10.1.1.4/30 area 0
+ network 10.1.1.8/30 area 0
+ network 1.1.1.1/32 area 0
+exit
+! ===== Section 3: BGP route reflector =====
+! entre dans la configuration bgpd pour l'AS 1
+! creer un groupe de voisins nomme ibgp
+! relations dynamique: accepte toute session venant d'une adresse 1.1.1.x et la met dans le groupe ibgp
+! configure EVPN
+! set les membres du groupe ibgp comme clients du RR (il leur redistribuera ce qu'il apprend des autres)
+router bgp 1
+ bgp router-id 1.1.1.1
+ neighbor ibgp peer-group
+ neighbor ibgp remote-as 1
+ neighbor ibgp update-source lo
+ bgp listen range 1.1.1.0/24 peer-group ibgp
+ address-family l2vpn evpn
+  neighbor ibgp activate
+  neighbor ibgp route-reflector-client
+ exit-address-family
+exit
+end
+write memory
+EOF

@@ -1,0 +1,10 @@
+FROM frrouting/frr:v8.4.0
+
+RUN apk add bash util-linux tini iproute2 && \
+    echo "zebra=yes" >> /etc/frr/daemons && \
+    echo "bgpd=yes" >> /etc/frr/daemons && \
+    echo "ospfd=yes" >> /etc/frr/daemons && \
+    echo "isisd=yes" >> /etc/frr/daemons && \
+    chown frr:frr /etc/frr/*
+
+ENTRYPOINT ["/sbin/tini", "--", "/usr/lib/frr/docker-start"]

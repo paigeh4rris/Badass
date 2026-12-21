@@ -1,0 +1,68 @@
+# _yzhuang-2 : leaf/VTEP; host-1 branché sur eth1
+
+# ===== Section 1: VXLAN =====
+# a copier dans la console auxiliaire de _yzhuang-2, dans le shell Linux
+# Bridge br0: relie l'hôte (eth1) au tunnel VXLAN (vxlan10)
+/sbin/ip link add br0 type bridge
+/sbin/ip link set br0 up
+# Tunnel VXLAN, VNI 10, parti depuis la loopback (adresse du VTEP).
+# nolearning: les MAC distantes viennent de BGP, pas du trafic observé
+/sbin/ip link add vxlan10 type vxlan id 10 dstport 4789 local 1.1.1.2 nolearning
+/sbin/ip link set vxlan10 master br0
+/sbin/ip link set vxlan10 up
+/sbin/ip link set eth1 master br0
+
+#VERIFS:
+# ip link show vxlan10
+# bridge link
+
+# a copier dans la console auxiliaire de _yzhuang-2:
+vtysh << 'EOF'
+configure terminal
+! ===== Section 2: adresses =====
+! eth0: lien vers le RR
+! lo: id du routeur et adresse du VTEP
+! (eth1: lien vers l'hôte, pas de config IP sur le leaf, sera branché sur le bridge)
+interface eth0
+ ip address 10.1.1.2/30
+exit
+interface lo
+ ip address 1.1.1.2/32
+exit
+! ===== Section 3: OSPF =====
+! active OSPF sur eth0, vers le RR
+! active OSPF sur lo, pour annoncer 1.1.1.2 aux autres
+router ospf
+ ospf router-id 1.1.1.2
+ network 10.1.1.0/30 area 0
+ network 1.1.1.2/32 area 0
+exit
+! ===== Section 4: BGP + EVPN =====
+! Objectif:
+! 1. Que le leaf ouvre une session BGP avec le RR.
+! 2. Lui annoncer deux types d'informations, dans la famille EVPN :
+! "je suis un VTEP pour le VNI 10" et "telle MAC d'hôte est derrière moi".
+router bgp 1
+ bgp router-id 1.1.1.2
+ neighbor 1.1.1.1 remote-as 1
+ neighbor 1.1.1.1 update-source lo
+ address-family l2vpn evpn
+  neighbor 1.1.1.1 activate
+  advertise-all-vni
+ exit-address-family
+exit
+end
+write memory
+EOF
+
+
+# ===== VERIFICATIONS (attendre 30-40 s) =====
+# Sur le RR : vtysh -c "show ip ospf neighbor"
+#   -> 1.1.1.2 en état Full (échange OSPF terminé)
+# Sur _yzhuang-2 : vtysh -c "show ip route"
+#   -> O>* 1.1.1.1/32 via 10.1.1.1, eth0 (route apprise par OSPF)
+# Sur _yzhuang-2 : ping -c 3 1.1.1.1
+# Sur _yzhuang-2 : vtysh -c "show bgp summary"
+#   -> L2VPN EVPN : 1.1.1.1 avec une durée Up/Down = session établie
+# Sur _yzhuang-2 : vtysh -c "show bgp l2vpn evpn"
+#   -> route type 3 [3]:[0]:[32]:[1.1.1.2], éventuellement type 2 avec la MAC de host-1
