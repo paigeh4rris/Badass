@@ -1,0 +1,7 @@
+FROM alpine:latest
+RUN apk add --no-cache busybox iproute2 iputils tcpdump bash util-linux
+
+COPY P2/_yzhuang-1_host P2/_yzhuang-2_host /config/
+RUN chmod +x /config/*
+
+CMD ["/bin/sh", "-c", "script -qfc 'while true; do TERM=vt100 busybox sh; done' & exec /bin/sh"]

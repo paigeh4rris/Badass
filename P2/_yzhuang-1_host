@@ -1,0 +1,16 @@
+#!/bin/bash
+
+set -e
+
+ip link set eth0 down 2>/dev/null || true
+
+# reset
+ip addr flush dev eth1
+ip neigh flush all
+
+# set address on eth1
+ip link set eth1 up
+ip addr add 30.1.1.1/24 dev eth1
+
+ip addr show eth1
+echo "host 1 configured. Test: ping -c 3 30.1.1.2 Check: ifconfig eth1"

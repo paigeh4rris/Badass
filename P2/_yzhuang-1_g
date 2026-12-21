@@ -1,0 +1,29 @@
+#!/bin/bash
+bash
+set -e
+
+# cleanup
+ip link del vxlan10 2>/dev/null || true
+ip link del br0     2>/dev/null || true
+ip addr flush dev eth0
+ip addr flush dev eth1
+
+# underlay: bring the interfaces up, give eth0 its address
+ip link set eth0 up
+ip link set eth1 up
+ip addr add 10.1.1.1/24 dev eth0
+
+# VXLAN 10: join multicast group 239.1.1.1 on eth0
+ip link add vxlan10 type vxlan id 10 group 239.1.1.1 dev eth0 dstport 4789
+ip link set vxlan10 up
+
+# bridge br0: eth1 (host side) + vxlan10 (tunnel side) become its ports
+ip link add br0 type bridge
+ip link set br0 up
+ip link set eth1 master br0
+ip link set vxlan10 master br0
+
+# check the result
+ip -d link show vxlan10
+bridge link
+echo "router 1 configured (multicast 239.1.1.1)."
